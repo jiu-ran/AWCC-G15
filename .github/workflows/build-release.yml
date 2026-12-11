@@ -1,0 +1,181 @@
+name: Build and Release Windows Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      APP_VERSION: '2.1.0'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Portable Directory Edition (--onedir)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $commonArgs = @(
+            "--windowed",
+            "--uac-admin",
+            "--noconfirm",
+            "--clean",
+            "--icon=icons/app_logo.ico",
+            "--add-data", "icons/app_logo.png;icons",
+            "--add-data", "icons/app_logo.ico;icons",
+            "--add-data", "icons/g15_laptop.png;icons",
+            "--add-data", "tcc_g15_task.xml;.",
+            "--hidden-import", "PySide6",
+            "--hidden-import", "wmi",
+            "--hidden-import", "pythoncom",
+            "--hidden-import", "pywintypes",
+            "--collect-all", "winrt",
+            "--exclude-module", "PySide6.QtWebEngineCore",
+            "--exclude-module", "PySide6.QtWebEngineWidgets",
+            "--exclude-module", "PySide6.QtWebEngineQuick",
+            "--exclude-module", "PySide6.QtWebChannel",
+            "--exclude-module", "PySide6.QtPdf",
+            "--exclude-module", "PySide6.QtPdfWidgets",
+            "--exclude-module", "PySide6.Qt3DCore",
+            "--exclude-module", "PySide6.Qt3DRender",
+            "--exclude-module", "PySide6.Qt3DInput",
+            "--exclude-module", "PySide6.Qt3DLogic",
+            "--exclude-module", "PySide6.Qt3DExtras",
+            "--exclude-module", "PySide6.QtMultimedia",
+            "--exclude-module", "PySide6.QtMultimediaWidgets",
+            "--exclude-module", "PySide6.QtQml",
+            "--exclude-module", "PySide6.QtQuick",
+            "--exclude-module", "PySide6.QtQuickWidgets",
+            "--exclude-module", "PySide6.QtSql",
+            "--exclude-module", "PySide6.QtCharts",
+            "--exclude-module", "PySide6.QtDataVisualization",
+            "--exclude-module", "PySide6.QtDesigner",
+            "--exclude-module", "PySide6.QtHelp",
+            "--exclude-module", "PySide6.QtLocation",
+            "--exclude-module", "PySide6.QtPositioning",
+            "--exclude-module", "PySide6.QtSensors",
+            "--exclude-module", "PySide6.QtSerialPort",
+            "--exclude-module", "PySide6.QtTest",
+            "--exclude-module", "PySide6.QtBluetooth",
+            "--exclude-module", "PySide6.QtNfc",
+            "--exclude-module", "PySide6.QtRemoteObjects",
+            "--exclude-module", "PySide6.QtScxml",
+            "--exclude-module", "PySide6.QtStateMachine",
+            "--exclude-module", "PySide6.QtTextToSpeech",
+            "--exclude-module", "PySide6.QtVirtualKeyboard",
+            "--exclude-module", "PySide6.QtWebSockets",
+            "--exclude-module", "PySide6.QtGraphs",
+            "--exclude-module", "PySide6.QtSpatialAudio",
+            "--exclude-module", "tkinter",
+            "--exclude-module", "unittest",
+            "--exclude-module", "pytest"
+          )
+
+          pyinstaller --onedir --name AWCC-G15 @commonArgs src/tcc-g15.py
+          Compress-Archive -Path "dist\AWCC-G15" -DestinationPath "release\AWCC-G15-v$env:APP_VERSION-portable-dir.zip" -Force
+
+      - name: Build Inno Setup Installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\iscc.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc installer-inno-config.iss
+          Copy-Item "dist\AWCC-G15-Setup-$env:APP_VERSION.exe" "release\AWCC-G15-Setup-$env:APP_VERSION.exe" -Force
+
+      - name: Build Single-File Portable Edition (--onefile)
+        shell: pwsh
+        run: |
+          $commonArgs = @(
+            "--windowed",
+            "--uac-admin",
+            "--noconfirm",
+            "--clean",
+            "--icon=icons/app_logo.ico",
+            "--add-data", "icons/app_logo.png;icons",
+            "--add-data", "icons/app_logo.ico;icons",
+            "--add-data", "icons/g15_laptop.png;icons",
+            "--add-data", "tcc_g15_task.xml;.",
+            "--hidden-import", "PySide6",
+            "--hidden-import", "wmi",
+            "--hidden-import", "pythoncom",
+            "--hidden-import", "pywintypes",
+            "--collect-all", "winrt",
+            "--exclude-module", "PySide6.QtWebEngineCore",
+            "--exclude-module", "PySide6.QtWebEngineWidgets",
+            "--exclude-module", "PySide6.QtWebEngineQuick",
+            "--exclude-module", "PySide6.QtWebChannel",
+            "--exclude-module", "PySide6.QtPdf",
+            "--exclude-module", "PySide6.QtPdfWidgets",
+            "--exclude-module", "PySide6.Qt3DCore",
+            "--exclude-module", "PySide6.Qt3DRender",
+            "--exclude-module", "PySide6.Qt3DInput",
+            "--exclude-module", "PySide6.Qt3DLogic",
+            "--exclude-module", "PySide6.Qt3DExtras",
+            "--exclude-module", "PySide6.QtMultimedia",
+            "--exclude-module", "PySide6.QtMultimediaWidgets",
+            "--exclude-module", "PySide6.QtQml",
+            "--exclude-module", "PySide6.QtQuick",
+            "--exclude-module", "PySide6.QtQuickWidgets",
+            "--exclude-module", "PySide6.QtSql",
+            "--exclude-module", "PySide6.QtCharts",
+            "--exclude-module", "PySide6.QtDataVisualization",
+            "--exclude-module", "PySide6.QtDesigner",
+            "--exclude-module", "PySide6.QtHelp",
+            "--exclude-module", "PySide6.QtLocation",
+            "--exclude-module", "PySide6.QtPositioning",
+            "--exclude-module", "PySide6.QtSensors",
+            "--exclude-module", "PySide6.QtSerialPort",
+            "--exclude-module", "PySide6.QtTest",
+            "--exclude-module", "PySide6.QtBluetooth",
+            "--exclude-module", "PySide6.QtNfc",
+            "--exclude-module", "PySide6.QtRemoteObjects",
+            "--exclude-module", "PySide6.QtScxml",
+            "--exclude-module", "PySide6.QtStateMachine",
+            "--exclude-module", "PySide6.QtTextToSpeech",
+            "--exclude-module", "PySide6.QtVirtualKeyboard",
+            "--exclude-module", "PySide6.QtWebSockets",
+            "--exclude-module", "PySide6.QtGraphs",
+            "--exclude-module", "PySide6.QtSpatialAudio",
+            "--exclude-module", "tkinter",
+            "--exclude-module", "unittest",
+            "--exclude-module", "pytest"
+          )
+
+          pyinstaller --onefile --distpath release --name "AWCC-G15-v$env:APP_VERSION-portable-onefile" @commonArgs src/tcc-g15.py
+          Get-ChildItem release | Format-Table Name, Length -AutoSize
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: AWCC-G15-windows-builds
+          path: release/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            release/AWCC-G15-v${{ env.APP_VERSION }}-portable-dir.zip
+            release/AWCC-G15-v${{ env.APP_VERSION }}-portable-onefile.exe
+            release/AWCC-G15-Setup-${{ env.APP_VERSION }}.exe
+          generate_release_notes: true
