@@ -1,143 +1,72 @@
-# Thermal Control Center for Dell G15 (and others)
+# AWCC · Dell G15 控制中心
 
-Open-source alternative to AWCC*
+基于开源项目 [AlexIII/tcc-g15](https://github.com/AlexIII/tcc-g15) 二次开发的 **Alienware Command Center (AWCC)** 轻量级开源替代工具（针对 **Dell G15 5530** 及兼容 Alienware / G 系列机型优化，全中文深色界面）。
 
-[Download link](https://github.com/AlexIII/tcc-g15/releases) *(Note: the app requires administrator privileges)*
+> 本项目严格遵循上游原项目协议，以 **GNU General Public License v3.0 (GPL-3.0)** 开源，详见 [LICENSE](./LICENSE)。
 
-<img src="./screen-1.png" alt="Screenshot 1" width="600" />
+---
 
-<img src="./screen-2.png" alt="Screenshot 2" width="170" />
+## 核心功能
 
-<br/>
+- **6 档散热模式切换**：支持 `电池`、`安静`、`平衡`、`性能`、`自定义`、`G 模式`，并与键盘 `G` 键全局快捷键、系统托盘菜单实时同步。
+- **自定义风扇控速（手动 / 4 点平滑曲线）**：
+  - 同一页面集成 `手动定义`（0% ~ 100% 滑块）与 `曲线配置`（CPU / GPU 独立 4 控制点 `0°C ~ 100°C` PCHIP 平滑曲线）。
+  - 提供参考官方策略的 `电池 / 安静 / 平衡 / 性能 / G 模式` 预设一键套用与迟滞平滑调节（`0 °C` / `2 °C` / `4 °C`）。
+- **AlienFX 4 区 RGB 键盘灯光**：
+  - 基于 Dell G15 5530 实体键盘分区映射（非均分 4 区），支持 `常亮 / 呼吸 / 彩虹波浪 / 光谱循环`、色轮/色板选色、全区同步、G 模式联动及“应用前预览”。
+- **独立「系统设置」页与无感后台驻留**：
+  - 支持 **关闭窗口转入后台运行** 及 **后台运行时隐藏托盘图标**，默认开启后台轻量优化（隐藏且未运行曲线控速时自动降频至 3 秒轮询并回收闲置物理内存）。
+  - 支持 **开机自动启动**（Windows 计划任务管理员静默启动）及 **开机自启时隐藏托盘图标**。
+  - **单实例唤醒**：在托盘图标隐藏的情况下，直接再次双击程序即可唤醒已有后台实例并弹出主界面。
+- **高温自动保护**：支持自定义 CPU / GPU 高温阈值，触发时自动切换 `G 模式` 降温并在温度回落后自动恢复。
 
-> Liked the app? Glad you did! 😸 Help by spreading the word 🚀 and leaving the project a star ⭐
+---
 
-> Didn't work out for you? Please report the problem by creating an [issue](https://github.com/AlexIII/tcc-g15/issues). Feedback is always welcome!
+## 运行与打包
 
-**AWCC - "Alienware Control Center" is an app for thermal control that Dell ships with their G-series notebooks.*
+### 1. 从源码运行（需要管理员权限访问 WMI 接口）
 
-## Target Platform
+推荐使用 `uv` 管理 Python 虚拟环境：
 
-OS: Windows 10/11.
-
-Supported models (as reported by the users):
-- Dell G15: 5511, 5515, 5520, 5525, 5530, 5535, 5590
-- Dell Alienware m16 R1
-- Dell G3 3590, G3 15 3500
-- Dell Alienware 16X Aurora
-- Dell Alienware 18 Area-51 AA18250
-
-May also work on other Dell G15 / Alienware laptops.
-
-Please report if it worked / didn't work for you. Your feedback is highly appreciated.
-
-## What It Can Do
-
-- ✔️ Switch thermal mode between G-mode, Balanced, and Custom
-- ✔️ Show GPU/CPU temperature and fan speed
-- ✔️ Semi-manual fan speed control
-- ✔️ Option to automatically enable G-mode when GPU/CPU temperature reaches critical
-- ✔️ Support for keyboard G-mode hotkey
-
-## UI hints
-
-- The white dots ("stars") in the corners of the tray icon indicate current G mode state.
-
-    <img src="./g_off.png" alt="g_off" width="40" align="center" />
-    G mode is Off
-    <br>
-    <img src="./g_on.png" alt="g_on" width="40" align="center" />
-    G mode is On
-
-- Hover mouse pointer over a UI element to see its description
-
-## Limitations
-
-- Requires admin system privileges (to access WMI interface)
-- Manual fan control is not *really* manual. If you set fan speed too low, the BIOS will take over and raise the fan speed automatically when the GPU/CPU temperature reaches a certain point to prevent overheating.
-- **"Autorun on startup" feature may not work for you.** The autorun adds a task to the Windows Task Scheduler that should start the app on first sign-in after a reboot, but it may fail to run the app due to the system's security policy. You can try other approaches to make the app autostart on your system. [Check out this issue.](https://github.com/AlexIII/tcc-g15/issues/7)
-- On rare occasions, the driver may report bogus GPU temperature. [See this issue.](https://github.com/AlexIII/tcc-g15/issues/9)
-- Switching the thermal mode to "G-mode" and back **may result in a second-long system-wide freeze** (at the exact moment when the switch is happening). This is a known issue with Dell's thermal control interface. Cannot be fixed. Make sure to disable the fail-safe feature if you don't want the app to switch the thermal mode automatically.
-
-## Why AWCC is BAD
-
-- ❌ AWCC has no in-program option to enable/disable G-mode
-- ❌ AWCC manual fan control is broken at this moment
-- ❌ AWCC is a bulky, slow, and visually noisy app that can't even handle basic functions
-- ❌ [AWCC is spying on you](#about-the-awcc-telemetry)
-- ❌ AWCC sometimes randomly crashes and throws crash reports
-
-If this alternative works out for you, you can safely remove from your PC:
-
-- Alieanware CC Components
-- Alieanware Command Center Suite
-- Alieanware OC Controls
-
-## How It Works
-
-It is a PyQt-based GUI for the WMI Dell thermal control interface.
-
-I have somewhat documented my findings on the WMI [here](WMI-AWCC-doc.md).
-
-## How to Run from the Source
-
-```
-python3 -m pip install -r ./requirements.txt
-python3 src\tcc-g15.py
+```powershell
+uv venv
+uv pip install -r requirements.txt
+.venv\Scripts\python.exe src\tcc-g15.py
 ```
 
-## About the AWCC Telemetry
+也支持标准 `pip`：
 
-I know it's probably not going to surprise anyone, given the times we're living in, 
-but AWCC silently sends some telemetry without the possibility of opting out.
-
-The telemetry is being sent to these URLs:
-
-```
-https://tm-sdk.platinumai.net
-https://qa-external-tm.plawebsvc01.net
+```powershell
+python -m pip install -r requirements.txt
+python src\tcc-g15.py
 ```
 
-## Credits
+> 提示：传入 `--minimized` 参数可在启动后直接静默隐藏到后台。
 
-Big thanks to the amazing people who have contributed to the project:
-- @AprDeci for code / new features
-- @T7imal, @cemkaya-mpi, @THSLP13, @Terryxtl for testing and debugging
-- @Dtwpurple, @WinterholdPrime, @Dhia-zorai, @fraPCI for compatibility reports
+### 2. 一键打包目录绿色版
 
-## Changelog
+安装 PyInstaller 后直接运行根目录脚本 [make-release.bat](./make-release.bat)：
 
-- 1.6.5
-  - Update dependencies (dev)
-  - Update imports (dev)
-  - Fix: handle incompatible mode settings (dev)
+```powershell
+uv pip install pyinstaller
+.\make-release.bat
+```
 
-- 1.6.4
-  - Fix: do not limit displayed RPM value
+打包产物输出至 `dist\AWCC-G15\AWCC-G15.exe`（含 `--uac-admin` 提权清单与全部图标资源）。
 
-- 1.6.3
-  - Add tray icon tooltip (show current temperatures, fan speeds, thermal mode)
-  - Add tray icon G mode indication
-  - Add switching thermal mode from tray context menu
-  - Fix: adaptive tray icon size (fixes blurry tray icon on high resolution screens)
-  - Fix: faster app startup
+---
 
-- 1.6.2
-    - Show GPU/CPU model in the app (fixed from 1.6.1)
-    - Small bug fixes
+## 注意事项
 
-- 1.6.0
-  - Add support for keyboard G-mode hotkey
+- 访问 Dell AWCC WMI 接口需要 **管理员权限**。
+- 当自定义风扇曲线转速过低且温度升高时，笔记本 BIOS/EC 固件出于硬件安全仍会介入接管风速。
+- 切换至 `G 模式` 时，部分机型受 Dell EC 固件限制可能会出现约 1 秒的系统短暂停顿，属于已知硬件接口特性。
+- 更多 WMI 接口说明可参考 [WMI-AWCC-doc.md](./WMI-AWCC-doc.md)。
 
-- 1.5.4
-  - Fix saving settings on app abnormal exit (system shutdown, etc)
-  - Fix reset to default settings
+---
 
-- 1.5.3
-  - Add trigger delay for fail-safe to smooth-out temp spikes
+## 上游致谢与开源协议
 
-## License
-
-© github.com/AlexIII
-
-GPL v3
+- **上游项目**：[AlexIII/tcc-g15](https://github.com/AlexIII/tcc-g15)（原作者：AlexIII 及各位贡献者）
+- **主要二次开发内容**：全中文深色 UI 重构、新增安静模式、CPU/GPU 双 4 点 `0°C~100°C` 平滑风扇曲线、Dell G15 4 区 AlienFX RGB 灯光控制、独立系统设置页、隐藏托盘图标与单实例唤醒机制、后台轻量优化等。
+- **开源协议**：本项目依照原仓库协议继续采用 **GNU General Public License v3.0 (GPL-3.0)** 授权发布，完整协议文本请查阅 [LICENSE](./LICENSE)。

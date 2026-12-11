@@ -1,12 +1,15 @@
 import ctypes
 import datetime
+import math
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from enum import Enum
 from typing import Callable, List, Literal, Optional, Tuple
 
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
 from windows_toasts import Toast, ToastDisplayImage, ToastDuration, WindowsToaster
 
 from Backend.AlienFXRGB import AlienFXRGB
@@ -22,6 +25,7 @@ from GUI.ToggleSwitch import ToggleSwitch
 
 GUI_ICON = 'icons/app_logo.png'
 FALLBACK_ICON = 'icons/gaugeIcon.png'
+SINGLE_INSTANCE_SERVER_NAME = 'AWCC_G15_SINGLE_INSTANCE'
 
 
 class _MEMORYSTATUSEX(ctypes.Structure):
@@ -74,25 +78,44 @@ def _app_icon_path() -> str:
 
 def autorunTask(action: Literal['add', 'remove']) -> int:
     taskXmlFilePath = resourcePath("tcc_g15_task.xml")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-    addCmd = f'schtasks /create /xml "{taskXmlFilePath}" /tn "TCC_G15"'
-    removeCmd = 'schtasks /delete /tn "TCC_G15" /f'
+    def _run_schtasks(args: List[str]) -> int:
+        res = subprocess.run(
+            ["schtasks"] + args,
+            capture_output=True,
+            text=True,
+            creationflags=creationflags,
+        )
+        return res.returncode
 
     if action == 'add':
         exeFile = os.path.abspath(sys.argv[0])
-        if exeFile.endswith('.exe'):
-            with open(taskXmlFilePath, 'r', encoding='utf-8') as f:
-                xml = f.read()
-            xml = xml.replace('<!--EXE_FILE_PATH-->', exeFile)
-            with open(taskXmlFilePath, 'w', encoding='utf-8') as f:
-                f.write(xml)
-        else:
+        if not exeFile.lower().endswith('.exe'):
             return -100
-
-        os.system(removeCmd)
-        return os.system(addCmd)
+        with open(taskXmlFilePath, 'r', encoding='utf-8') as f:
+            xml = f.read()
+        xml = xml.replace('<!--EXE_FILE_PATH-->', exeFile)
+        tempXmlPath = os.path.join(tempfile.gettempdir(), "awcc_g15_task.xml")
+        with open(tempXmlPath, 'w', encoding='utf-8') as f:
+            f.write(xml)
+        _run_schtasks(["/delete", "/tn", "TCC_G15", "/f"])
+        return _run_schtasks(["/create", "/xml", tempXmlPath, "/tn", "TCC_G15"])
     else:
-        return os.system(removeCmd)
+        return _run_schtasks(["/delete", "/tn", "TCC_G15", "/f"])
+
+
+def isAutorunEnabled() -> bool:
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        res = subprocess.run(
+            ["schtasks", "/query", "/tn", "TCC_G15"],
+            capture_output=True,
+            creationflags=creationflags,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
 
 
 def _apply_dark_titlebar(hwnd: int) -> None:
@@ -218,6 +241,9 @@ class SettingsKey(Enum):
     GPUThresholdTemp = "app/fan/gpu/threshold_temp"
     FailSafeIsOnFlag = "app/failsafe_is_on_flag"
     MinimizeOnCloseFlag = "app/minimize_on_close_flag"
+    HideTrayOnBg = "app/hide_tray_on_bg"
+    AutorunHideTray = "app/autorun_hide_tray"
+    LightweightBg = "app/lightweight_bg"
 
 
 def errorExit(message: str, message2: Optional[str] = None) -> None:
@@ -279,7 +305,7 @@ class _SidebarNavButton(QtWidgets.QPushButton):
             painter.drawLine(QtCore.QPointF(cx, cy + 1.5), QtCore.QPointF(cx + 4.5, cy - 3.5))
             painter.setBrush(ic_col)
             painter.drawEllipse(QtCore.QPointF(cx, cy + 1.5), 1.6, 1.6)
-        else:
+        elif self._page_idx == 2:
             # Keyboard icon
             painter.drawRoundedRect(QtCore.QRectF(cx - 8.5, cy - 5.5, 17.0, 11.0), 2.0, 2.0)
             painter.setPen(QtCore.Qt.NoPen)
@@ -287,6 +313,15 @@ class _SidebarNavButton(QtWidgets.QPushButton):
             for ry in (-2.0, 2.0):
                 for rx in (-5.0, -1.7, 1.6, 4.9):
                     painter.drawEllipse(QtCore.QPointF(cx + rx, cy + ry), 1.0, 1.0)
+        else:
+            # Gear icon for System Settings
+            painter.drawEllipse(QtCore.QPointF(cx, cy), 4.6, 4.6)
+            painter.drawEllipse(QtCore.QPointF(cx, cy), 1.8, 1.8)
+            for i in range(8):
+                ang = i * math.pi / 4.0
+                p1 = QtCore.QPointF(cx + math.cos(ang) * 5.3, cy + math.sin(ang) * 5.3)
+                p2 = QtCore.QPointF(cx + math.cos(ang) * 7.5, cy + math.sin(ang) * 7.5)
+                painter.drawLine(p1, p2)
 
         font = QtGui.QFont(painter.font())
         font.setPointSize(9.8)
@@ -318,6 +353,10 @@ class TCC_GUI(QtWidgets.QWidget):
     _failsafeTempIsHighStartTs: Optional[int] = None
     _failsafeTrippedPrevModeStr: Optional[str] = None
     _failsafeOn = True
+    _minimizeOnClose = True
+    _hideTrayOnBg = True
+    _autorunHideTray = True
+    _lightweightBg = True
     _prevSavedSettingsValues: list = []
 
     _gModeKeySignal = QtCore.Signal()
@@ -331,6 +370,7 @@ class TCC_GUI(QtWidgets.QWidget):
         self._initializing = True
         self._updateGaugesTask: Optional[QPeriodic] = None
         self._updateAppState: Optional[Callable[[], None]] = None
+        self._instanceServer: Optional[QtNetwork.QLocalServer] = None
         self._lastTemps: Tuple[Optional[int], Optional[int]] = (None, None)
         self._awcc = awcc
         self._rgb = AlienFXRGB()
@@ -361,23 +401,8 @@ class TCC_GUI(QtWidgets.QWidget):
         menu.addSeparator()
         showAction = menu.addAction("显示主界面")
         showAction.triggered.connect(self._restoreWindow)
-        addToAutorunAction = menu.addAction("开启开机自启")
-
-        def autorunTaskRun(action: Literal['add', 'remove']) -> None:
-            err = autorunTask(action)
-            if err != 0 and action == 'add':
-                alert("错误", f"设置开机自启失败，错误码={err}", QtWidgets.QMessageBox.Icon.Critical)
-            else:
-                alert("成功", f"已{'开启' if action == 'add' else '关闭'}开机自启")
-            if self.isMinimized():
-                self.showMinimized()
-                self.hide()
-
-        addToAutorunAction.triggered.connect(lambda: autorunTaskRun('add'))
-        removeFromAutorunAction = menu.addAction("关闭开机自启")
-        removeFromAutorunAction.triggered.connect(lambda: autorunTaskRun('remove'))
-        restoreAction = menu.addAction("恢复默认设置")
-        restoreAction.triggered.connect(self.clearAppSettings)
+        settingsAction = menu.addAction("系统设置")
+        settingsAction.triggered.connect(self._openSettingsPage)
         menu.addSeparator()
         exitAction = menu.addAction("退出")
         exitAction.triggered.connect(self.onExit)
@@ -386,6 +411,7 @@ class TCC_GUI(QtWidgets.QWidget):
         tray.setIcon(self.trayIcon)
         tray.setContextMenu(menu)
         tray.show()
+        self._tray = tray
 
         def onTrayIconActivated(trigger):
             if trigger == QtWidgets.QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -633,10 +659,254 @@ class TCC_GUI(QtWidgets.QWidget):
         self._rgbWidget = RGBControlWidget(self, self._rgb)
         self._rgbWidget.settingsApplied.connect(lambda: self._rgbWidget.save_settings(self.settings))
 
+        # Page 3: System Settings Page
+        settingsPage = QtWidgets.QWidget()
+        settingsLayout = QtWidgets.QVBoxLayout(settingsPage)
+        settingsLayout.setContentsMargins(18, 12, 18, 14)
+        settingsLayout.setSpacing(10)
+
+        settingsTitle = QtWidgets.QLabel("系统设置")
+        settingsTitle.setStyleSheet("font-size: 18px; font-weight: bold; color: #F8FAFC;")
+        settingsLayout.addWidget(settingsTitle)
+
+        def _make_settings_row(
+            parent_widget: QtWidgets.QWidget,
+            title_text: str,
+            desc_text: str,
+            right_widget: QtWidgets.QWidget,
+        ) -> QtWidgets.QHBoxLayout:
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(12)
+            text_col = QtWidgets.QVBoxLayout()
+            text_col.setSpacing(2)
+            t_lbl = QtWidgets.QLabel(title_text, parent_widget)
+            t_lbl.setStyleSheet(
+                "QLabel { color: #E2E8F0; font-size: 13px; font-weight: bold; background: transparent; }"
+                "QLabel:disabled { color: #475569; }"
+            )
+            d_lbl = QtWidgets.QLabel(desc_text, parent_widget)
+            d_lbl.setStyleSheet(
+                "QLabel { color: #94A3B8; font-size: 11px; background: transparent; }"
+                "QLabel:disabled { color: #3B4758; }"
+            )
+            text_col.addWidget(t_lbl)
+            text_col.addWidget(d_lbl)
+            row.addLayout(text_col, 1)
+            row.addWidget(right_widget)
+            return row
+
+        def _make_divider(parent_widget: QtWidgets.QWidget) -> QtWidgets.QFrame:
+            line = QtWidgets.QFrame(parent_widget)
+            line.setFixedHeight(1)
+            line.setStyleSheet("background-color: #1E293B; border: none;")
+            return line
+
+        def _make_sub_group(parent_card: QtWidgets.QFrame) -> Tuple[QtWidgets.QFrame, QtWidgets.QVBoxLayout]:
+            box = QtWidgets.QFrame(parent_card)
+            box.setObjectName("SubSettingsGroup")
+            box.setStyleSheet(
+                "QFrame#SubSettingsGroup { background: transparent; border: none; "
+                "border-left: 2px solid #243247; margin-left: 6px; }"
+            )
+            lay = QtWidgets.QVBoxLayout(box)
+            lay.setContentsMargins(14, 4, 0, 4)
+            lay.setSpacing(8)
+            return box, lay
+
+        # Card 1: 后台运行与托盘图标 (Master switch -> 2 dependent child options)
+        trayCard = QtWidgets.QFrame()
+        trayCard.setObjectName("SectionCard")
+        trayCardLayout = QtWidgets.QVBoxLayout(trayCard)
+        trayCardLayout.setContentsMargins(16, 12, 16, 12)
+        trayCardLayout.setSpacing(10)
+
+        trayHdrRow = QtWidgets.QHBoxLayout()
+        trayCardHdr = QtWidgets.QLabel("后台运行与托盘图标", trayCard)
+        trayCardHdr.setStyleSheet("color: #00B8F5; font-size: 12px; font-weight: bold; background: transparent;")
+        self._hideNowBtn = QtWidgets.QPushButton("立即转入后台", trayCard)
+        self._hideNowBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self._hideNowBtn.setFixedWidth(120)
+        self._hideNowBtn.clicked.connect(self.hide)
+        trayHdrRow.addWidget(trayCardHdr)
+        trayHdrRow.addStretch(1)
+        trayHdrRow.addWidget(self._hideNowBtn)
+        trayCardLayout.addLayout(trayHdrRow)
+
+        self._minimizeOnCloseCB = ToggleSwitch("", trayCard)
+        self._minimizeOnCloseCB.setChecked(self._minimizeOnClose)
+        trayCardLayout.addLayout(_make_settings_row(
+            trayCard,
+            "关闭窗口时转入后台运行",
+            "开启后点击右上角 × 不会退出程序，而是隐藏主窗口并在后台继续维持温控与曲线；关闭则点击 × 直接退出",
+            self._minimizeOnCloseCB,
+        ))
+
+        self._bgSubGroup, bgSubLayout = _make_sub_group(trayCard)
+
+        self._hideTrayOnBgCB = ToggleSwitch("", self._bgSubGroup)
+        self._hideTrayOnBgCB.setChecked(self._hideTrayOnBg)
+        bgSubLayout.addLayout(_make_settings_row(
+            self._bgSubGroup,
+            "后台运行时隐藏托盘图标",
+            "关闭窗口转入后台时同步隐藏右下角系统托盘图标；需要查看或调节时直接再次双击运行程序即可唤出",
+            self._hideTrayOnBgCB,
+        ))
+        bgSubLayout.addWidget(_make_divider(self._bgSubGroup))
+
+        self._lightweightBgCB = ToggleSwitch("", self._bgSubGroup)
+        self._lightweightBgCB.setChecked(self._lightweightBg)
+        bgSubLayout.addLayout(_make_settings_row(
+            self._bgSubGroup,
+            "后台轻量优化（降频与内存回收）",
+            "隐藏到后台且未运行自定义曲线时，将温度轮询放宽至 3 秒并自动释放闲置物理内存",
+            self._lightweightBgCB,
+        ))
+        trayCardLayout.addWidget(self._bgSubGroup)
+        settingsLayout.addWidget(trayCard)
+
+        # Card 2: 开机自启 (Master switch -> Autorun hide tray child option)
+        startupCard = QtWidgets.QFrame()
+        startupCard.setObjectName("SectionCard")
+        startupCardLayout = QtWidgets.QVBoxLayout(startupCard)
+        startupCardLayout.setContentsMargins(16, 12, 16, 12)
+        startupCardLayout.setSpacing(10)
+
+        startupCardHdr = QtWidgets.QLabel("开机自启", startupCard)
+        startupCardHdr.setStyleSheet("color: #00B8F5; font-size: 12px; font-weight: bold; background: transparent;")
+        startupCardLayout.addWidget(startupCardHdr)
+
+        self._autorunCB = ToggleSwitch("", startupCard)
+        autorunInitial = isAutorunEnabled() if detect_hw else False
+        self._autorunCB.setChecked(autorunInitial)
+        self._autorunDesc = QtWidgets.QLabel(
+            f"通过 Windows 计划任务以管理员权限随系统静默启动（当前状态：{'已开启' if autorunInitial else '未开启'}）",
+            startupCard,
+        )
+        self._autorunDesc.setStyleSheet("color: #94A3B8; font-size: 11px; background: transparent;")
+
+        autorunRow = QtWidgets.QHBoxLayout()
+        autorunRow.setSpacing(12)
+        autorunTextCol = QtWidgets.QVBoxLayout()
+        autorunTextCol.setSpacing(2)
+        autorunTitle = QtWidgets.QLabel("开机自动启动", startupCard)
+        autorunTitle.setStyleSheet("color: #E2E8F0; font-size: 13px; font-weight: bold; background: transparent;")
+        autorunTextCol.addWidget(autorunTitle)
+        autorunTextCol.addWidget(self._autorunDesc)
+        autorunRow.addLayout(autorunTextCol, 1)
+        autorunRow.addWidget(self._autorunCB)
+        startupCardLayout.addLayout(autorunRow)
+
+        self._autorunSubGroup, autorunSubLayout = _make_sub_group(startupCard)
+        self._autorunHideTrayCB = ToggleSwitch("", self._autorunSubGroup)
+        self._autorunHideTrayCB.setChecked(self._autorunHideTray)
+        autorunSubLayout.addLayout(_make_settings_row(
+            self._autorunSubGroup,
+            "开机自启时隐藏托盘图标",
+            "默认开启：开机自启后不弹主界面也不显示右下角托盘图标，完全无感运行；需要时直接双击程序唤出",
+            self._autorunHideTrayCB,
+        ))
+        startupCardLayout.addWidget(self._autorunSubGroup)
+        settingsLayout.addWidget(startupCard)
+
+        def _sync_settings_deps() -> None:
+            self._bgSubGroup.setEnabled(self._minimizeOnClose)
+            self._hideNowBtn.setEnabled(self._minimizeOnClose)
+            self._autorunSubGroup.setEnabled(self._autorunCB.isChecked())
+
+        self._syncSettingsDeps = _sync_settings_deps
+
+        def _on_minimize_on_close_toggled(checked: bool) -> None:
+            self._minimizeOnClose = checked
+            _sync_settings_deps()
+            if not self._initializing:
+                self._saveAppSettings()
+                self._syncPollingInterval()
+
+        def _on_bg_sub_changed() -> None:
+            self._hideTrayOnBg = self._hideTrayOnBgCB.isChecked()
+            self._lightweightBg = self._lightweightBgCB.isChecked()
+            if not self._initializing:
+                self._saveAppSettings()
+                self._syncPollingInterval()
+
+        def _on_autorun_toggled(checked: bool) -> None:
+            if self._initializing:
+                _sync_settings_deps()
+                return
+            action: Literal['add', 'remove'] = 'add' if checked else 'remove'
+            err = autorunTask(action)
+            if err == -100:
+                self._autorunCB.blockSignals(True)
+                self._autorunCB.setChecked(False)
+                self._autorunCB.blockSignals(False)
+                _sync_settings_deps()
+                alert("无法开启开机自启", "当前以源码方式运行，请使用打包后的 AWCC-G15.exe 开启开机自启。", QtWidgets.QMessageBox.Icon.Warning)
+                return
+            if err != 0 and action == 'add':
+                self._autorunCB.blockSignals(True)
+                self._autorunCB.setChecked(False)
+                self._autorunCB.blockSignals(False)
+                _sync_settings_deps()
+                alert("错误", f"设置开机自启失败，错误码={err}", QtWidgets.QMessageBox.Icon.Critical)
+                return
+            enabled_now = isAutorunEnabled() if action == 'add' else False
+            self._autorunDesc.setText(
+                f"通过 Windows 计划任务以管理员权限随系统静默启动（当前状态：{'已开启' if enabled_now else '未开启'}）"
+            )
+            _sync_settings_deps()
+
+        def _on_autorun_hide_tray_toggled(checked: bool) -> None:
+            self._autorunHideTray = checked
+            if not self._initializing:
+                self._saveAppSettings()
+
+        self._minimizeOnCloseCB.toggled.connect(_on_minimize_on_close_toggled)
+        self._hideTrayOnBgCB.toggled.connect(lambda _: _on_bg_sub_changed())
+        self._lightweightBgCB.toggled.connect(lambda _: _on_bg_sub_changed())
+        self._autorunCB.toggled.connect(_on_autorun_toggled)
+        self._autorunHideTrayCB.toggled.connect(_on_autorun_hide_tray_toggled)
+
+        # Card 3: 维护与退出
+        maintCard = QtWidgets.QFrame()
+        maintCard.setObjectName("SectionCard")
+        maintCardLayout = QtWidgets.QVBoxLayout(maintCard)
+        maintCardLayout.setContentsMargins(16, 12, 16, 12)
+        maintCardLayout.setSpacing(10)
+
+        maintCardHdr = QtWidgets.QLabel("维护与退出", maintCard)
+        maintCardHdr.setStyleSheet("color: #00B8F5; font-size: 12px; font-weight: bold; background: transparent;")
+        maintCardLayout.addWidget(maintCardHdr)
+
+        resetBtn = QtWidgets.QPushButton("恢复默认设置", maintCard)
+        resetBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        resetBtn.setFixedWidth(120)
+        resetBtn.clicked.connect(self.clearAppSettings)
+        maintCardLayout.addLayout(_make_settings_row(
+            maintCard,
+            "恢复出厂默认配置",
+            f"重置散热模式、风扇曲线、高温阈值、RGB 灯效及本页偏好（版本 v{self.APP_VERSION}）",
+            resetBtn,
+        ))
+        maintCardLayout.addWidget(_make_divider(maintCard))
+
+        quitBtn = QtWidgets.QPushButton("退出程序", maintCard)
+        quitBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        quitBtn.setFixedWidth(120)
+        quitBtn.clicked.connect(self.onExit)
+        maintCardLayout.addLayout(_make_settings_row(
+            maintCard,
+            "完全退出程序",
+            "停止后台温控服务、释放全局热键并关闭软件（恢复系统默认平衡模式）",
+            quitBtn,
+        ))
+        settingsLayout.addWidget(maintCard)
+        settingsLayout.addStretch(1)
+
         self._pages = QtWidgets.QStackedWidget(self)
         self._pages.addWidget(dashboardPage)
         self._pages.addWidget(curvesContainer)
         self._pages.addWidget(self._rgbWidget)
+        self._pages.addWidget(settingsPage)
 
         # Left AWCC Navigation Sidebar (no duplicate G-Mode button)
         sidebar = QtWidgets.QFrame(self)
@@ -678,6 +948,7 @@ class TCC_GUI(QtWidgets.QWidget):
             (0, "性能仪表盘"),
             (1, "风扇与温控"),
             (2, "AlienFX 灯效"),
+            (3, "系统设置"),
         ]
         for idx, text in navItems:
             navBtn = _SidebarNavButton(idx, text, sidebar)
@@ -890,6 +1161,9 @@ class TCC_GUI(QtWidgets.QWidget):
     def _syncPollingInterval(self) -> None:
         if self._updateGaugesTask is None:
             return
+        if not self._lightweightBg:
+            self._updateGaugesTask.setInterval(self.TEMP_UPD_PERIOD_MS)
+            return
         needs_fast = (
             (self.isVisible() and not self.isMinimized())
             or (self._modeSwitch.getChecked() == ThermalMode.Custom.value and self._fanCurveWidget.is_curve_enabled())
@@ -903,6 +1177,7 @@ class TCC_GUI(QtWidgets.QWidget):
         super().showEvent(event)
         _apply_dark_titlebar(int(self.winId()))
         if not self._initializing:
+            self._tray.show()
             self._syncPollingInterval()
             if self._updateAppState is not None:
                 self._updateAppState()
@@ -910,14 +1185,25 @@ class TCC_GUI(QtWidgets.QWidget):
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         super().hideEvent(event)
         if not self._initializing:
+            if self._hideTrayOnBg:
+                self._tray.hide()
             self._syncPollingInterval()
-            _trim_working_set()
+            if self._lightweightBg:
+                _trim_working_set()
 
     def _restoreWindow(self) -> None:
+        self._tray.show()
         self.setWindowState((self.windowState() & ~QtCore.Qt.WindowMinimized) | QtCore.Qt.WindowActive)
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+    def _openSettingsPage(self) -> None:
+        self._pages.setCurrentIndex(3)
+        btn = self._navGroup.button(3)
+        if btn is not None:
+            btn.setChecked(True)
+        self._restoreWindow()
 
     def updateGaugeTitles(self, gpuModel, cpuModel):
         if gpuModel:
@@ -926,17 +1212,7 @@ class TCC_GUI(QtWidgets.QWidget):
             self._thermalCPU.setTitle(cpuModel)
 
     def closeEvent(self, event):
-        minimizeOnClose = self.settings.value(SettingsKey.MinimizeOnCloseFlag.value)
-        if minimizeOnClose is not None:
-            minimizeOnClose = str(minimizeOnClose).lower() == 'true'
-
-        if minimizeOnClose is None:
-            (toExit, dontAskAgain) = confirm("退出确认", "您想退出程序还是最小化到系统托盘？", ("退出", "最小化到托盘"), True)
-            minimizeOnClose = not toExit
-            if dontAskAgain:
-                self.settings.setValue(SettingsKey.MinimizeOnCloseFlag.value, minimizeOnClose)
-
-        if minimizeOnClose:
+        if self._minimizeOnClose:
             event.ignore()
             self.hide()
         else:
@@ -959,6 +1235,9 @@ class TCC_GUI(QtWidgets.QWidget):
         errorExit(message, message2)
 
     def _destroy(self):
+        if self._instanceServer is not None:
+            self._instanceServer.close()
+            self._instanceServer = None
         if self.gModeHotKey is not None:
             self.gModeHotKey.stop()
             self.gModeHotKey.wait()
@@ -1011,6 +1290,10 @@ class TCC_GUI(QtWidgets.QWidget):
             self.FAILSAFE_CPU_TEMP,
             self.FAILSAFE_GPU_TEMP,
             self._failsafeOn,
+            self._minimizeOnClose,
+            self._hideTrayOnBg,
+            self._autorunHideTray,
+            self._lightweightBg,
         ]
         if curValues == self._prevSavedSettingsValues:
             return
@@ -1022,6 +1305,10 @@ class TCC_GUI(QtWidgets.QWidget):
         self.settings.setValue(SettingsKey.CPUThresholdTemp.value, self.FAILSAFE_CPU_TEMP)
         self.settings.setValue(SettingsKey.GPUThresholdTemp.value, self.FAILSAFE_GPU_TEMP)
         self.settings.setValue(SettingsKey.FailSafeIsOnFlag.value, self._failsafeOn)
+        self.settings.setValue(SettingsKey.MinimizeOnCloseFlag.value, self._minimizeOnClose)
+        self.settings.setValue(SettingsKey.HideTrayOnBg.value, self._hideTrayOnBg)
+        self.settings.setValue(SettingsKey.AutorunHideTray.value, self._autorunHideTray)
+        self.settings.setValue(SettingsKey.LightweightBg.value, self._lightweightBg)
         self._fanCurveWidget.save_settings(self.settings)
         self._rgbWidget.save_settings(self.settings)
 
@@ -1041,6 +1328,24 @@ class TCC_GUI(QtWidgets.QWidget):
         self._limitTempGPU.setCurrentText(str(savedTemp))
         savedFailsafe = self.settings.value(SettingsKey.FailSafeIsOnFlag.value) or 'true'
         self._failsafeCB.setChecked(str(savedFailsafe).lower() == 'true')
+
+        savedMinOnClose = self.settings.value(SettingsKey.MinimizeOnCloseFlag.value, 'true')
+        self._minimizeOnClose = str(savedMinOnClose).lower() == 'true'
+        self._minimizeOnCloseCB.setChecked(self._minimizeOnClose)
+
+        savedHideTray = self.settings.value(SettingsKey.HideTrayOnBg.value, 'true')
+        self._hideTrayOnBg = str(savedHideTray).lower() == 'true'
+        self._hideTrayOnBgCB.setChecked(self._hideTrayOnBg)
+
+        savedAutorunHide = self.settings.value(SettingsKey.AutorunHideTray.value, 'true')
+        self._autorunHideTray = str(savedAutorunHide).lower() == 'true'
+        self._autorunHideTrayCB.setChecked(self._autorunHideTray)
+
+        savedLightBg = self.settings.value(SettingsKey.LightweightBg.value, 'true')
+        self._lightweightBg = str(savedLightBg).lower() == 'true'
+        self._lightweightBgCB.setChecked(self._lightweightBg)
+
+        self._syncSettingsDeps()
         self._rgbWidget.load_settings(self.settings)
 
     def clearAppSettings(self):
@@ -1241,6 +1546,17 @@ def runApp(startMinimized=False) -> int:
             QtGui.QFontDatabase.addApplicationFont(font_path)
             break
 
+    # Single-instance check & wake-up (essential when tray icon is hidden in background)
+    probeSocket = QtNetwork.QLocalSocket()
+    probeSocket.connectToServer(SINGLE_INSTANCE_SERVER_NAME)
+    if probeSocket.waitForConnected(250):
+        if not startMinimized:
+            probeSocket.write(b"SHOW")
+            probeSocket.flush()
+            probeSocket.waitForBytesWritten(250)
+        probeSocket.disconnectFromServer()
+        return 0
+
     try:
         awcc = AWCCThermal()
     except NoAWCCWMIClass:
@@ -1252,11 +1568,43 @@ def runApp(startMinimized=False) -> int:
     mainWindow.setStyleSheet(getAppStylesheet())
     mainWindow.adjustSize()
 
+    QtNetwork.QLocalServer.removeServer(SINGLE_INSTANCE_SERVER_NAME)
+    instanceServer = QtNetwork.QLocalServer(mainWindow)
+    if instanceServer.listen(SINGLE_INSTANCE_SERVER_NAME):
+        mainWindow._instanceServer = instanceServer
+
+        def _on_new_instance_conn() -> None:
+            while instanceServer.hasPendingConnections():
+                conn = instanceServer.nextPendingConnection()
+                if conn is None:
+                    continue
+
+                def _handle_conn(c: QtNetwork.QLocalSocket = conn) -> None:
+                    data = bytes(c.readAll())
+                    if b"SHOW" in data:
+                        mainWindow._restoreWindow()
+                    c.close()
+                    c.deleteLater()
+
+                if conn.bytesAvailable() > 0:
+                    _handle_conn()
+                else:
+                    conn.readyRead.connect(_handle_conn)
+
+        instanceServer.newConnection.connect(_on_new_instance_conn)
+    else:
+        print(f"Single-instance server listen skipped: {instanceServer.errorString()}")
+
     if startMinimized:
         mainWindow.showMinimized()
         mainWindow.hide()
+        if mainWindow._autorunHideTray:
+            mainWindow._tray.hide()
+        else:
+            mainWindow._tray.show()
         mainWindow._syncPollingInterval()
-        _trim_working_set()
+        if mainWindow._lightweightBg:
+            _trim_working_set()
     else:
         mainWindow.show()
 
