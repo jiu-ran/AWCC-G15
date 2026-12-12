@@ -2,7 +2,7 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 
 #define MyAppName "AWCC Dell G15"
-#define MyAppVersion "2.1.1"
+#define MyAppVersion "2.1.2"
 #define MyAppPublisher "jiu-ran (based on AlexIII/tcc-g15)"
 #define MyAppURL "https://github.com/jiu-ran/AWCC-G15"
 #define MyAppExeName "AWCC-G15.exe"

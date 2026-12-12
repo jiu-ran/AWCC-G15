@@ -341,7 +341,7 @@ class TCC_GUI(QtWidgets.QWidget):
     FAILSAFE_TRIGGER_DELAY_SEC = 8
     FAILSAFE_RESET_AFTER_TEMP_IS_OK_FOR_SEC = 60
     APP_NAME = "AWCC · Dell G15 5530 控制中心"
-    APP_VERSION = "2.1.1"
+    APP_VERSION = "2.1.2"
     APP_DESCRIPTION = "开源的 Alienware Command Center 轻量替代工具（散热、风扇、G 模式与 4 区 RGB 灯光）"
     APP_URL = "github.com/AlexIII/tcc-g15"
 

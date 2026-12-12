@@ -13,7 +13,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     env:
-      APP_VERSION: '2.1.1'
+      APP_VERSION: '2.1.2'
 
     steps:
       - name: Checkout repository

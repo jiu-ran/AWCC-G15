@@ -3,6 +3,7 @@
 
 import ctypes
 from ctypes import wintypes
+import time
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 
@@ -10,6 +11,16 @@ ALIENWARE_VID = 0x187C
 PREFERRED_PID = 0x0551
 API_V4_REPORT_LEN = 34
 DEFAULT_ZONES = (0, 1, 2, 3)
+ALIENRGB_V4_BUSY = 34
+
+RAINBOW_PALETTE: Tuple[Tuple[int, int, int], ...] = (
+    (255, 0, 0),      # 红
+    (255, 165, 0),    # 橙黄
+    (0, 255, 0),      # 绿
+    (0, 220, 255),    # 青
+    (0, 60, 255),     # 蓝
+    (200, 0, 255),    # 紫
+)
 
 # Windows API constants
 DIGCF_PRESENT = 0x00000002
@@ -143,6 +154,9 @@ _hid.HidP_GetCaps.restype = ctypes.c_long
 
 _hid.HidD_SetOutputReport.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.ULONG]
 _hid.HidD_SetOutputReport.restype = wintypes.BOOL
+
+_hid.HidD_GetInputReport.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.ULONG]
+_hid.HidD_GetInputReport.restype = wintypes.BOOL
 
 _hid.HidD_GetProductString.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.ULONG]
 _hid.HidD_GetProductString.restype = wintypes.BOOL
@@ -303,6 +317,20 @@ class AlienFXRGB:
 
         return self._handle is not None
 
+    def _wait_for_ready(self, timeout_ms: int = 400) -> bool:
+        if self._handle is None:
+            return False
+        deadline = time.monotonic() + (timeout_ms / 1000.0)
+        buf = (ctypes.c_ubyte * self.report_length)()
+        while time.monotonic() < deadline:
+            buf[0] = 0x00
+            if not _hid.HidD_GetInputReport(self._handle, ctypes.byref(buf), self.report_length):
+                return True
+            if buf[2] != ALIENRGB_V4_BUSY:
+                return True
+            time.sleep(0.015)
+        return False
+
     def _send_report(self, payload: Sequence[int]) -> bool:
         if self._handle is None:
             return False
@@ -310,9 +338,13 @@ class AlienFXRGB:
         limit = min(len(payload), self.report_length)
         for i in range(limit):
             buf[i] = payload[i] & 0xFF
-        return bool(_hid.HidD_SetOutputReport(self._handle, ctypes.byref(buf), self.report_length))
+        ok = bool(_hid.HidD_SetOutputReport(self._handle, ctypes.byref(buf), self.report_length))
+        if ok:
+            time.sleep(0.004)
+        return ok
 
     def _reset(self) -> bool:
+        self._wait_for_ready()
         ok1 = self._send_report([0x00, 0x03, 0x21, 0x00, 0x04, 0xFF, 0xFF])
         ok2 = self._send_report([0x00, 0x03, 0x21, 0x00, 0x01, 0xFF, 0xFF])
         return ok1 and ok2
@@ -359,6 +391,12 @@ class AlienFXRGB:
                 _clamp_byte(b),
             ])
         return self._send_report(packet)
+
+    def _send_v4_actions_chunked(self, actions: Sequence[Tuple[int, int, int, int, int, int, int]]) -> bool:
+        ok = True
+        for i in range(0, len(actions), 3):
+            ok = self._send_v4_action(actions[i : i + 3]) and ok
+        return ok
 
     def set_brightness(self, brightness: int, zone_ids: Optional[Sequence[int]] = None) -> bool:
         """Set brightness (0..100, where 0 is off and 100 is max)."""
@@ -410,7 +448,7 @@ class AlienFXRGB:
             return self.set_static_zones(zone_colors, brightness=brightness)
 
         spd = max(1, min(10, int(speed)))
-        tempo = max(20, 260 - spd * 24)
+        tempo = max(25, round(240 - (spd - 1) * (215.0 / 9.0)))
 
         if not self._reset():
             return False
@@ -420,18 +458,22 @@ class AlienFXRGB:
             for idx, zone_id in enumerate(self.zones):
                 r, g, b = zone_colors[idx] if idx < len(zone_colors) else zone_colors[-1]
                 ok = self._select_zones([zone_id]) and ok
-                ok = self._send_v4_action([
-                    (1, 7, 0xDC, tempo, r, g, b),
-                    (1, 7, 0xDC, tempo, 0, 0, 0),
+                ok = self._send_v4_actions_chunked([
+                    (2, 7, 0xDC, tempo, r, g, b),
+                    (2, 7, 0xDC, tempo, 0, 0, 0),
                 ]) and ok
         elif mode == "spectrum":
-            r, g, b = zone_colors[0]
-            ok = self._select_zones(self.zones) and ok
-            ok = self._send_v4_action([(2, 7, 0x82, tempo, r, g, b)]) and ok
+            seq = [(2, 7, 0xCF, tempo, r, g, b) for r, g, b in RAINBOW_PALETTE]
+            for zone_id in self.zones:
+                ok = self._select_zones([zone_id]) and ok
+                ok = self._send_v4_actions_chunked(seq) and ok
         elif mode == "rainbow":
-            r, g, b = zone_colors[0]
-            ok = self._select_zones(self.zones) and ok
-            ok = self._send_v4_action([(2, 7, 0xAC, tempo, r, g, b)]) and ok
+            n_pal = len(RAINBOW_PALETTE)
+            for idx, zone_id in enumerate(self.zones):
+                shifted = RAINBOW_PALETTE[idx % n_pal :] + RAINBOW_PALETTE[: idx % n_pal]
+                seq = [(2, 7, 0xCF, tempo, r, g, b) for r, g, b in shifted]
+                ok = self._select_zones([zone_id]) and ok
+                ok = self._send_v4_actions_chunked(seq) and ok
         else:
             return self.set_static_zones(zone_colors, brightness=brightness)
 
