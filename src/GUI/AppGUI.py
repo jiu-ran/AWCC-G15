@@ -341,7 +341,7 @@ class TCC_GUI(QtWidgets.QWidget):
     FAILSAFE_TRIGGER_DELAY_SEC = 8
     FAILSAFE_RESET_AFTER_TEMP_IS_OK_FOR_SEC = 60
     APP_NAME = "AWCC · Dell G15 5530 控制中心"
-    APP_VERSION = "2.1.0-RGB"
+    APP_VERSION = "2.1.1"
     APP_DESCRIPTION = "开源的 Alienware Command Center 轻量替代工具（散热、风扇、G 模式与 4 区 RGB 灯光）"
     APP_URL = "github.com/AlexIII/tcc-g15"
 
@@ -582,11 +582,19 @@ class TCC_GUI(QtWidgets.QWidget):
         updFailsafeIndicator()
 
         self._limitTempGPU = QtWidgets.QComboBox()
-        self._limitTempGPU.addItems([str(v) for v in range(50, 91)])
+        self._limitTempGPU.addItems([str(v) for v in range(50, 101)])
         self._limitTempGPU.setToolTip("GPU 高温保护阈值 (°C)")
         self._limitTempCPU = QtWidgets.QComboBox()
         self._limitTempCPU.addItems([str(v) for v in range(50, 101)])
         self._limitTempCPU.setToolTip("CPU 高温保护阈值 (°C)")
+        for combo in (self._limitTempGPU, self._limitTempCPU):
+            combo.setMaxVisibleItems(8)
+            combo.setFixedWidth(74)
+            popup_win = combo.view().window()
+            popup_win.setWindowFlags(
+                QtCore.Qt.Popup | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
+            )
+            popup_win.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
 
         def onLimitGPUChange():
             val = self._limitTempGPU.currentText()
@@ -1441,6 +1449,7 @@ def getAppStylesheet() -> str:
             padding: 4px 6px;
         }
         QComboBox {
+            combobox-popup: 0;
             background-color: #1A2230;
             color: #E2E8F0;
             border: 1px solid #334155;
@@ -1457,15 +1466,74 @@ def getAppStylesheet() -> str:
             border-color: #1E293B;
         }
         QComboBox::drop-down {
+            subcontrol-origin: padding;
+            subcontrol-position: top right;
             border: none;
-            width: 18px;
+            width: 20px;
         }
         QComboBox QAbstractItemView {
-            background-color: #131923;
+            background-color: #111824;
             color: #E2E8F0;
-            selection-background-color: #00B8F5;
-            selection-color: #0B0F17;
             border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 4px;
+            outline: none;
+        }
+        QComboBox QAbstractItemView::item {
+            min-height: 26px;
+            padding: 2px 10px;
+            border-radius: 4px;
+        }
+        QComboBox QAbstractItemView::item:hover {
+            background-color: #1A2536;
+            color: #FFFFFF;
+        }
+        QComboBox QAbstractItemView::item:selected {
+            background-color: #16314A;
+            color: #38BDF8;
+            font-weight: bold;
+        }
+        QScrollBar:vertical {
+            background: transparent;
+            width: 6px;
+            margin: 4px 2px 4px 0px;
+        }
+        QScrollBar::handle:vertical {
+            background: #334155;
+            min-height: 24px;
+            border-radius: 3px;
+        }
+        QScrollBar::handle:vertical:hover {
+            background: #4E627E;
+        }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+            height: 0px;
+            background: none;
+            border: none;
+        }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+            background: none;
+        }
+        QScrollBar:horizontal {
+            background: transparent;
+            height: 6px;
+            margin: 0px 4px 2px 4px;
+        }
+        QScrollBar::handle:horizontal {
+            background: #334155;
+            min-width: 24px;
+            border-radius: 3px;
+        }
+        QScrollBar::handle:horizontal:hover {
+            background: #4E627E;
+        }
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+            width: 0px;
+            background: none;
+            border: none;
+        }
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+            background: none;
         }
         QPushButton {
             background-color: #1A2230;
